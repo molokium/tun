@@ -1,0 +1,6 @@
+# Python QA bytecode
+__pycache__/
+*.py[cod]
+qa/DEVELOPER_REPORT.md
+qa/FINDINGS.md
+qa/README.md
