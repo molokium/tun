@@ -34,6 +34,8 @@ class EchoBackend:
         self.stopped = threading.Event()
         self.lock = threading.Lock()
         self.accepted = 0
+        self.connections = set()
+        self.workers = []
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
 
@@ -45,15 +47,17 @@ class EchoBackend:
                 continue
             except OSError:
                 return
+            worker = threading.Thread(target=self.echo, args=(conn,), daemon=True)
             with self.lock:
                 self.accepted += 1
-            threading.Thread(target=self.echo, args=(conn,), daemon=True).start()
+                self.connections.add(conn)
+                self.workers.append(worker)
+            worker.start()
 
-    @staticmethod
-    def echo(conn):
+    def echo(self, conn):
         with conn:
-            conn.settimeout(5)
             try:
+                conn.settimeout(5)
                 while True:
                     data = conn.recv(65536)
                     if not data:
@@ -61,26 +65,40 @@ class EchoBackend:
                     conn.sendall(data)
             except OSError:
                 pass
+            finally:
+                with self.lock:
+                    self.connections.discard(conn)
 
     def close(self):
         self.stopped.set()
         self.listener.close()
         self.thread.join(timeout=2)
+        accept_stuck = self.thread.is_alive()
+        with self.lock:
+            connections, workers = list(self.connections), list(self.workers)
+        for conn in connections:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            conn.close()
+        deadline = time.monotonic() + 3
+        for worker in workers:
+            worker.join(timeout=max(0, deadline - time.monotonic()))
+        if accept_stuck or any(worker.is_alive() for worker in workers):
+            raise AssertionError('echo backend threads did not stop')
 
 
 class TunnelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory(prefix="tun-qa-")
+        cls.addClassCleanup(cls.tmp.cleanup)
         cls.bin = pathlib.Path(cls.tmp.name) / "tun"
         subprocess.run(["go", "build", "-o", str(cls.bin), "."], cwd=ROOT, check=True, timeout=180)
         cls.cert = pathlib.Path(cls.tmp.name) / "cert.pem"
         cls.key = pathlib.Path(cls.tmp.name) / "key.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout", str(cls.key), "-out", str(cls.cert)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
 
     def setUp(self):
         self.backend = EchoBackend()
@@ -89,6 +107,11 @@ class TunnelTests(unittest.TestCase):
         self.logs = []
         self.addCleanup(self.stop_processes)
         self.path = pathlib.Path(self.tmp.name)
+
+    def close_and_join_backend(self, listener, thread):
+        listener.close()
+        thread.join(timeout=9)
+        self.assertFalse(thread.is_alive(), 'backend worker did not stop during cleanup')
 
     def stop_processes(self):
         for p in self.processes:
@@ -235,6 +258,7 @@ class TunnelTests(unittest.TestCase):
 
         thread = threading.Thread(target=reply_after_eof, daemon=True)
         thread.start()
+        self.addCleanup(self.close_and_join_backend, listener, thread)
         conf = {"router_map": {"backend": {"mode": "fwtcp", "back_addr": backend_addr}},
                 "handler_map": {"in": {"mode": "serversmux", "sec": {"sec_mode": "none"},
                                         "filters": [{"mode": "decoy", "default_tag": "backend"}],

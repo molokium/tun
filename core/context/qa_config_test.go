@@ -61,7 +61,7 @@ func TestQAConfigParseFull(t *testing.T) {
   "router_map":{"forward":{"mode":"rfwtcp","back_addrs":["127.0.0.1:80","[::1]:443"],"retry_on_write":7}},
   "handler_map":{"main":{"mode":"serversmux","sec":{"sec_mode":"multiplex","default_sec":{"sec_mode":"none"},"sni_map":{"example.test":{"sec_mode":"tls-server","key":"key.pem","cert":"cert.pem"}}},"filters":[{"mode":"addr","default_tag":"next","map":{"127.0.0.1":"forward"}}],"routers":["forward"]}},
   "listeners":[{"addr":"[::1]:443","network_type":"fssh","handler_tag":"main","fssh_version":"SSH-2.0-test\r\n","fssh_trusted_addr":["127.0.0.1","::1"]}],
-  "dialers":[{"addr":"example.test:443","network_type":"ws","handler_tag":"main","ws_path":"/tunnel?q=1","dial_size":4}]
+  "dialers":[{"addr":"example.test:443","network_type":"ws","handler_tag":"main","ws_path":"/tunnel?q=1","dial_size":32}]
 }`)
 	got := GetConfig(path)
 	if r := got.RouterMap["forward"]; r.Mode != "rfwtcp" || !reflect.DeepEqual(r.BackAddrs, []string{"127.0.0.1:80", "[::1]:443"}) || r.RetryOnWrite != 7 {
@@ -80,7 +80,7 @@ func TestQAConfigParseFull(t *testing.T) {
 	if len(got.Listeners) != 1 || got.Listeners[0].Addr != "[::1]:443" || got.Listeners[0].FsshVersion != "SSH-2.0-test\r\n" || !reflect.DeepEqual(got.Listeners[0].FsshTrustedAddr, []string{"127.0.0.1", "::1"}) {
 		t.Errorf("listeners: %+v", got.Listeners)
 	}
-	if len(got.Dialers) != 1 || got.Dialers[0].NetworkType != "ws" || got.Dialers[0].WsPath != "/tunnel?q=1" || got.Dialers[0].DialSize != 4 {
+	if len(got.Dialers) != 1 || got.Dialers[0].NetworkType != "ws" || got.Dialers[0].WsPath != "/tunnel?q=1" || got.Dialers[0].DialSize != 32 {
 		t.Errorf("dialers: %+v", got.Dialers)
 	}
 }
@@ -141,7 +141,10 @@ func TestQAConfigExampleServerIsValidJSON(t *testing.T) {
 func TestQAConfigUnknownMultiplexSecurityDoesNotDowngrade(t *testing.T) {
 	for _, mode := range []string{"tls-clinet", "chacha", "tls-client"} {
 		t.Run(mode, func(t *testing.T) {
-			if _, ok := build_tls_utls_server(core.SecConf{SecMode: mode}).(sec.None); ok {
+			selected := build_tls_utls_server(core.SecConf{SecMode: mode})
+			if selected == nil {
+				t.Errorf("unsupported multiplex security mode %q returned nil instead of a clean rejection", mode)
+			} else if _, ok := selected.(sec.None); ok {
 				t.Errorf("unsupported multiplex security mode %q silently selects plaintext", mode)
 			}
 		})
@@ -161,8 +164,10 @@ func TestQAConfigRejectInvalidJSON(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err, timedOut := qaConfigRun(t, "parse", qaConfigFile(t, tc.data))
-			if timedOut || err == nil {
-				t.Errorf("invalid JSON was not rejected: err=%v timeout=%v output=%q", err, timedOut, out)
+			lower := strings.ToLower(out)
+			jsonDiagnostic := strings.Contains(lower, "json") || strings.Contains(lower, "syntax") || strings.Contains(lower, "unexpected eof") || strings.Contains(lower, "unexpected end") || strings.Contains(lower, "cannot unmarshal") || strings.Contains(lower, "invalid character")
+			if timedOut || err == nil || !jsonDiagnostic || strings.Contains(out, "panic:") {
+				t.Errorf("invalid JSON was not cleanly rejected with a JSON diagnostic: err=%v timeout=%v output=%q", err, timedOut, out)
 			}
 		})
 	}
@@ -171,18 +176,18 @@ func TestQAConfigRejectInvalidJSON(t *testing.T) {
 // Invalid configurations should be rejected promptly with a useful diagnostic,
 // not silently accepted, blocked indefinitely, or allowed to panic.
 func TestQAConfigRejectInvalidBuild(t *testing.T) {
-	for _, tc := range []struct{ name, data string }{
-		{"missing multiplex default", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"multiplex"}}}}`},
-		{"null multiplex SNI", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"multiplex","default_sec":{"sec_mode":"none"},"sni_map":{"example.test":null}}}}}`},
-		{"dialer handler without router", `{"handler_map":{"h":{"mode":"dialersmux"}}}`},
-		{"unknown security mode", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"tls-clinet"}}}}`},
-		{"unsupported chacha mode", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"chacha","chacha_key":"secret"}}}}`},
-		{"missing router reference", `{"handler_map":{"h":{"mode":"serversmux","routers":["absent"]}}}`},
+	for _, tc := range []struct{ name, data, diagnostic string }{
+		{"missing multiplex default", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"multiplex"}}}}`, "default"},
+		{"null multiplex SNI", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"multiplex","default_sec":{"sec_mode":"none"},"sni_map":{"example.test":null}}}}}`, "example.test"},
+		{"dialer handler without router", `{"handler_map":{"h":{"mode":"dialersmux"}}}`, "router"},
+		{"unknown security mode", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"tls-clinet"}}}}`, "tls-clinet"},
+		{"unsupported chacha mode", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"chacha","chacha_key":"secret"}}}}`, "chacha"},
+		{"missing router reference", `{"handler_map":{"h":{"mode":"serversmux","routers":["absent"]}}}`, "absent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err, timedOut := qaConfigRun(t, "build", tc.data)
-			if timedOut || err == nil || strings.Contains(out, "panic:") {
-				t.Errorf("invalid config was not cleanly rejected: err=%v timeout=%v output=%q", err, timedOut, out)
+			if timedOut || err == nil || strings.Contains(out, "panic:") || !strings.Contains(strings.ToLower(out), tc.diagnostic) {
+				t.Errorf("invalid config was not cleanly rejected with a relevant %q diagnostic: err=%v timeout=%v output=%q", tc.diagnostic, err, timedOut, out)
 			}
 		})
 	}

@@ -62,7 +62,38 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
+      - name: Check integration prerequisites
+        run: command -v python3 && command -v openssl && command -v ssh && command -v ssh-keygen
       - run: python3 -m unittest discover -s qa/integration -v
+
+  integration-race:
+    name: Trusted and fallback integration (race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOFLAGS: -mod=readonly -race
+      GORACE: halt_on_error=1:exitcode=66:atexit_sleep_ms=0
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Check integration prerequisites
+        run: command -v python3 && command -v openssl && command -v ssh && command -v ssh-keygen
+      - name: Exercise real tunnel processes with the race detector
+        run: |
+          python3 -m unittest -v \
+            qa.integration.test_fssh_deployment.FsshDeploymentTests.test_dialer_pool_size_2 \
+            qa.integration.test_fssh_deployment.FsshDeploymentTests.test_trusted_tunnel_and_untrusted_ssh_coexist \
+            qa.integration.test_fssh_deployment.FsshDeploymentTests.test_untrusted_server_first_ssh_banner_reaches_client \
+            qa.integration.test_fssh_deployment.FsshDeploymentTests.test_untrusted_fallback_preserves_half_closed_response \
+            qa.integration.test_fssh_deployment.FsshDeploymentTests.test_untrusted_fallback_preserves_client_write_after_backend_half_close \
+            qa.integration.test_fssh_deployment.FsshDeploymentTests.test_untrusted_fallback_disconnects_release_backend_connections \
+            qa.integration.test_fssh_deployment.FsshDeploymentTests.test_untrusted_openssh_client_authenticates_to_ssh_backend \
+            qa.integration.test_fssh_deployment.FsshDeploymentTests.test_trusted_source_rejects_untrusted_tls_certificate
 
   build:
     name: Build linux/${{ matrix.arch }}
