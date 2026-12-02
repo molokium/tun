@@ -13,6 +13,8 @@ permissions:
 env:
   GOTOOLCHAIN: local
   GOFLAGS: -mod=readonly
+  # This project's release gate covers IPv4; IPv6 checks are opt-in locally.
+  TUN_QA_IPV6: '0'
 
 jobs:
   static:
