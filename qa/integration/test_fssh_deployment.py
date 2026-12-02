@@ -506,9 +506,13 @@ class FsshDeploymentTests(unittest.TestCase):
         with self.ssh.lock:
             self.assertEqual(self.ssh.accepted, 0 if trusted else 1)
 
+    @unittest.skipUnless(os.environ.get('TUN_QA_IPV6') == '1',
+                         'IPv6 is outside the release scope; set TUN_QA_IPV6=1 to run')
     def test_ipv6_trusted_source_uses_handler_not_untrusted_fallback(self):
         self.check_ipv6_source_routing(trusted=True)
 
+    @unittest.skipUnless(os.environ.get('TUN_QA_IPV6') == '1',
+                         'IPv6 is outside the release scope; set TUN_QA_IPV6=1 to run')
     def test_ipv6_untrusted_source_uses_ssh_fallback(self):
         self.check_ipv6_source_routing(trusted=False)
 

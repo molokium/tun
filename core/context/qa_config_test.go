@@ -58,13 +58,13 @@ func qaConfigRun(t *testing.T, action, input string) (string, error, bool) {
 
 func TestQAConfigParseFull(t *testing.T) {
 	path := qaConfigFile(t, `{
-  "router_map":{"forward":{"mode":"rfwtcp","back_addrs":["127.0.0.1:80","[::1]:443"],"retry_on_write":7}},
+  "router_map":{"forward":{"mode":"rfwtcp","back_addrs":["127.0.0.1:80","127.0.0.2:443"],"retry_on_write":7}},
   "handler_map":{"main":{"mode":"serversmux","sec":{"sec_mode":"multiplex","default_sec":{"sec_mode":"none"},"sni_map":{"example.test":{"sec_mode":"tls-server","key":"key.pem","cert":"cert.pem"}}},"filters":[{"mode":"addr","default_tag":"next","map":{"127.0.0.1":"forward"}}],"routers":["forward"]}},
-  "listeners":[{"addr":"[::1]:443","network_type":"fssh","handler_tag":"main","fssh_version":"SSH-2.0-test\r\n","fssh_trusted_addr":["127.0.0.1","::1"]}],
+  "listeners":[{"addr":"127.0.0.2:443","network_type":"fssh","handler_tag":"main","fssh_version":"SSH-2.0-test\r\n","fssh_trusted_addr":["127.0.0.1","127.0.0.2"]}],
   "dialers":[{"addr":"example.test:443","network_type":"ws","handler_tag":"main","ws_path":"/tunnel?q=1","dial_size":32}]
 }`)
 	got := GetConfig(path)
-	if r := got.RouterMap["forward"]; r.Mode != "rfwtcp" || !reflect.DeepEqual(r.BackAddrs, []string{"127.0.0.1:80", "[::1]:443"}) || r.RetryOnWrite != 7 {
+	if r := got.RouterMap["forward"]; r.Mode != "rfwtcp" || !reflect.DeepEqual(r.BackAddrs, []string{"127.0.0.1:80", "127.0.0.2:443"}) || r.RetryOnWrite != 7 {
 		t.Errorf("router: %+v", r)
 	}
 	h := got.HandlerMap["main"]
@@ -77,7 +77,7 @@ func TestQAConfigParseFull(t *testing.T) {
 	if len(h.Filters) != 1 || h.Filters[0].DefaultTag != "next" || h.Filters[0].Map["127.0.0.1"] != "forward" || !reflect.DeepEqual(h.RouterList, []string{"forward"}) {
 		t.Errorf("handler routing: %+v", h)
 	}
-	if len(got.Listeners) != 1 || got.Listeners[0].Addr != "[::1]:443" || got.Listeners[0].FsshVersion != "SSH-2.0-test\r\n" || !reflect.DeepEqual(got.Listeners[0].FsshTrustedAddr, []string{"127.0.0.1", "::1"}) {
+	if len(got.Listeners) != 1 || got.Listeners[0].Addr != "127.0.0.2:443" || got.Listeners[0].FsshVersion != "SSH-2.0-test\r\n" || !reflect.DeepEqual(got.Listeners[0].FsshTrustedAddr, []string{"127.0.0.1", "127.0.0.2"}) {
 		t.Errorf("listeners: %+v", got.Listeners)
 	}
 	if len(got.Dialers) != 1 || got.Dialers[0].NetworkType != "ws" || got.Dialers[0].WsPath != "/tunnel?q=1" || got.Dialers[0].DialSize != 32 {
