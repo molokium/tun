@@ -218,10 +218,10 @@ class FsshDeploymentTests(unittest.TestCase):
             parts.append('pid=%s exit=%s log=%s' % (process.pid, process.poll(), pathlib.Path(log.name).read_text(errors='replace')[-3000:]))
         return '\n'.join(parts)
 
-    def start_server(self, multiplex=True, ssh_target=None):
+    def start_server(self, multiplex=True, ssh_target=None, retry_on_write=1):
         server = {
             'router_map': {
-                'main': {'mode': 'smux', 'retry_on_write': 1},
+                'main': {'mode': 'smux', 'retry_on_write': retry_on_write},
                 'ssh': {'mode': 'fwtcp', 'back_addr': ssh_target or self.ssh.address},
             },
             'handler_map': {
@@ -916,6 +916,63 @@ class FsshDeploymentTests(unittest.TestCase):
 
     def test_dead_pool_control_32(self):
         self.assert_dead_pool_recovery(32, False)
+
+    def assert_one_backend_per_ingress(self, size):
+        self.start_server(retry_on_write={1: 0, 2: 1, 32: 3}[size])
+        self.start_client(size, trusted_ca=True, allow_insecure=False)
+        port = int(self.pool.rsplit(':', 1)[1])
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if self.server.poll() is not None or self.client.poll() is not None:
+                self.fail('tunnel exited while establishing pool: ' + self.diagnostics())
+            if server_established_socket_count(self.server.pid, port) == size:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail('pool did not establish: ' + self.diagnostics())
+
+        def request(payload):
+            with self.connect_from('127.0.0.1', self.ingress, timeout=3) as conn:
+                conn.sendall(payload)
+                received = bytearray()
+                while len(received) < len(payload):
+                    part = conn.recv(len(payload) - len(received))
+                    if not part:
+                        break
+                    received.extend(part)
+            self.assertEqual(bytes(received), payload, self.diagnostics())
+
+        # TCP socket count alone does not establish that fake-SSH/TLS/smux is ready.
+        deadline = time.monotonic() + 8
+        while True:
+            try:
+                request(b'positive-control')
+                break
+            except (OSError, AssertionError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+        time.sleep(0.3)  # let any readiness-probe backend accepts settle
+        with self.echo.lock:
+            previous = self.echo.accepted
+        for i in range(4):
+            request(('pool-%d-request-%d-' % (size, i)).encode() + os.urandom(128))
+            time.sleep(0.3)  # catch phantom accepts associated with this request
+            with self.echo.lock:
+                current = self.echo.accepted
+            self.assertEqual(current - previous, 1,
+                             'ingress %d opened %d backend connections, expected 1: %s' %
+                             (i, current - previous, self.diagnostics()))
+            previous = current
+
+    def test_one_backend_per_ingress_verified_tls_pool_1(self):
+        self.assert_one_backend_per_ingress(1)
+
+    def test_one_backend_per_ingress_verified_tls_pool_2(self):
+        self.assert_one_backend_per_ingress(2)
+
+    def test_one_backend_per_ingress_verified_tls_pool_32(self):
+        self.assert_one_backend_per_ingress(32)
 
     def test_dialer_pool_size_1(self):
         self.assert_dialer_pool_size(1)

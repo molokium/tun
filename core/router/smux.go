@@ -41,6 +41,7 @@ func (ss *SmuxS2C) Route(c net.Conn) {
 	if stream == nil {
 		return
 	}
+	defer stream.Close()
 
 	var buff [4096]byte
 	//buff := make([]byte, 4096)
@@ -50,14 +51,11 @@ func (ss *SmuxS2C) Route(c net.Conn) {
 	}
 	readbuff := buff[:n]
 
-	// this is buggy
+	// Keep using the stream opened for this ingress connection. Opening a
+	// second one creates an unused connection to the backend.
 	i := 0
 	for i <= ss.RetryOnWrite {
 		i++
-		stream = ss.SmuxPool.OpenStream(context.Background())
-		if stream == nil {
-			return
-		}
 		_, err := stream.Write(readbuff)
 		if err != nil {
 			return
