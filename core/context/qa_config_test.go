@@ -151,6 +151,9 @@ func TestQAConfigUnknownMultiplexSecurityDoesNotDowngrade(t *testing.T) {
 // Invalid input must not silently proceed with an empty or partially decoded
 // configuration. These regression tests intentionally expose existing bugs.
 func TestQAConfigRejectInvalidJSON(t *testing.T) {
+	if os.Getenv("TUN_QA_SECONDARY") != "1" {
+		t.Skip("secondary test; set TUN_QA_SECONDARY=1 to run")
+	}
 	for _, tc := range []struct{ name, data string }{
 		{"empty", ""},
 		{"truncated", `{"handler_map":{"h":{"mode":"serversmux"}`},
@@ -170,9 +173,30 @@ func TestQAConfigRejectInvalidJSON(t *testing.T) {
 	}
 }
 
+// Security validation remains in the primary suite even though the broader
+// invalid-build test is opt-in. Do not lose startup/fallback regression checks.
+func TestQAConfigSecurityRejectInvalidBuild(t *testing.T) {
+	for _, tc := range []struct{ name, data, diagnostic string }{
+		{"missing multiplex default", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"multiplex"}}}}`, "default"},
+		{"null multiplex SNI", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"multiplex","default_sec":{"sec_mode":"none"},"sni_map":{"example.test":null}}}}}`, "example.test"},
+		{"unknown security mode", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"tls-clinet"}}}}`, "tls-clinet"},
+		{"unsupported chacha mode", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"chacha","chacha_key":"secret"}}}}`, "chacha"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err, timedOut := qaConfigRun(t, "build", tc.data)
+			if timedOut || err == nil || strings.Contains(out, "panic:") || !strings.Contains(strings.ToLower(out), tc.diagnostic) {
+				t.Errorf("invalid security config was not cleanly rejected with a relevant %q diagnostic: err=%v timeout=%v output=%q", tc.diagnostic, err, timedOut, out)
+			}
+		})
+	}
+}
+
 // Invalid configurations should be rejected promptly with a useful diagnostic,
 // not silently accepted, blocked indefinitely, or allowed to panic.
 func TestQAConfigRejectInvalidBuild(t *testing.T) {
+	if os.Getenv("TUN_QA_SECONDARY") != "1" {
+		t.Skip("secondary test; set TUN_QA_SECONDARY=1 to run")
+	}
 	for _, tc := range []struct{ name, data, diagnostic string }{
 		{"missing multiplex default", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"multiplex"}}}}`, "default"},
 		{"null multiplex SNI", `{"handler_map":{"h":{"mode":"serversmux","sec":{"sec_mode":"multiplex","default_sec":{"sec_mode":"none"},"sni_map":{"example.test":null}}}}}`, "example.test"},

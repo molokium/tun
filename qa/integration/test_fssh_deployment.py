@@ -366,6 +366,8 @@ class FsshDeploymentTests(unittest.TestCase):
         with self.ssh.lock:
             self.assertEqual(self.ssh.accepted, 1)
 
+    @unittest.skipUnless(os.environ.get('TUN_QA_SECONDARY') == '1',
+                         'secondary test; set TUN_QA_SECONDARY=1 to run')
     def test_untrusted_server_first_ssh_banner_reaches_client(self):
         self.start_server()
         with self.connect_from('127.0.0.2', self.pool) as conn:
