@@ -32,6 +32,12 @@ func BuildFromConf(config core.Conf) {
 		log.Fatalf("invalid security configuration: %v", err)
 	}
 
+	for tag, r := range config.RouterMap {
+		if r.ResetOnExhaustionPoolSize < 0 || (r.ResetOnExhaustionPoolSize > 0 && r.Mode != "smux") {
+			log.Fatalf("router %q: reset_on_exhaustion_pool_size must be non-negative and used only with smux", tag)
+		}
+	}
+
 	routerMap := make(map[string]router.Router)
 	for t, r := range config.RouterMap {
 		switch r.Mode {
@@ -51,6 +57,7 @@ func BuildFromConf(config core.Conf) {
 		case "smux":
 			{
 				pool := router.NewPool(0)
+				pool.ResetOnExhaustionPoolSize = r.ResetOnExhaustionPoolSize
 				smuxconf := smux.DefaultConfig()
 
 				tpool := fmt.Sprintf("%spool", t)

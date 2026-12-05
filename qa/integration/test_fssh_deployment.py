@@ -218,7 +218,7 @@ class FsshDeploymentTests(unittest.TestCase):
             parts.append('pid=%s exit=%s log=%s' % (process.pid, process.poll(), pathlib.Path(log.name).read_text(errors='replace')[-3000:]))
         return '\n'.join(parts)
 
-    def start_server(self, multiplex=True, ssh_target=None, retry_on_write=1):
+    def start_server(self, multiplex=True, ssh_target=None, retry_on_write=1, reset_on_exhaustion_pool_size=None):
         server = {
             'router_map': {
                 'main': {'mode': 'smux', 'retry_on_write': retry_on_write},
@@ -244,6 +244,8 @@ class FsshDeploymentTests(unittest.TestCase):
                 {'addr': self.ingress, 'network_type': 'tcp', 'handler_tag': 'ingress'},
             ],
         }
+        if reset_on_exhaustion_pool_size is not None:
+            server['router_map']['main']['reset_on_exhaustion_pool_size'] = reset_on_exhaustion_pool_size
         if not multiplex:
             server['handler_map']['fsshH']['sec'] = {'sec_mode': 'none'}
         self.server = self.start_process('server', server)

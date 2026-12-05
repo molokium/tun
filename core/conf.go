@@ -44,7 +44,8 @@ type RouterConf struct {
 	// for rfwtcp
 	BackAddrs []string `json:"back_addrs"`
 	// for smux
-	RetryOnWrite int `json:"retry_on_write"`
+	RetryOnWrite              int `json:"retry_on_write"`
+	ResetOnExhaustionPoolSize int `json:"reset_on_exhaustion_pool_size"`
 }
 
 type SecConf struct {
