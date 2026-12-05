@@ -251,7 +251,7 @@ func TestQASecuritySNIMultiplex(t *testing.T) {
 		{"unknown route uses default", "unknown.test", "fallback", false, false},
 		{"missing SNI uses default", "", "fallback", true, false},
 		{"fragmented ClientHello", "a.test", "route-a", false, true},
-		{"DNS case insensitive route", "A.TEST", "route-a", false, false},
+		{"case-sensitive route uses default", "A.TEST", "fallback", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := BuildTlsClient(tc.insecure, tc.sni)

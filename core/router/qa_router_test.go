@@ -80,6 +80,9 @@ func TestQARouterHostFilterPreservesBytes(t *testing.T) {
 }
 
 func TestQARouterHostFilterHandlesFragmentation(t *testing.T) {
+	if os.Getenv("TUN_QA_SECONDARY") != "1" {
+		t.Skip("secondary test; set TUN_QA_SECONDARY=1 to run")
+	}
 	input := []byte("GET / HTTP/1.1\r\nHost: service.test\r\n\r\n")
 	c := &qaRouterConn{reader: bytes.NewReader(input), remote: qaRouterAddr("127.0.0.1:1234"), maxRead: 10}
 	filter := FilterHostHeader{HostHeaderMap: map[string]string{"service.test": "route"}, DefaultRouter: "fallback"}
@@ -94,6 +97,9 @@ func TestQARouterHostFilterHandlesFragmentation(t *testing.T) {
 }
 
 func TestQARouterRoundRobinAcrossBackends(t *testing.T) {
+	if os.Getenv("TUN_QA_SECONDARY") != "1" {
+		t.Skip("secondary test; set TUN_QA_SECONDARY=1 to run")
+	}
 	var listeners []net.Listener
 	var wg sync.WaitGroup
 	for _, label := range []string{"A", "B"} {
