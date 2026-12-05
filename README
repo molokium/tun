@@ -8,8 +8,34 @@ Documentation
 -------------
 
 ** you must check the conf.go context/buildconf.go **  
-** there is currently no hinter for bad config **
+** configuration validation is incomplete; security modes are validated **
 ** check example/config.json **
+
+Security modes
+--------------
+
+Handler security modes are `none`, `tls-client`, `tls-server`, `utls`, and
+`multiplex`. An omitted or empty security mode retains the legacy plaintext
+behavior, as does an explicit `none`; only use these when plaintext is intended.
+A multiplex default or SNI entry may use `none`, `tls-server`, or `utls` (an
+empty mode also retains the legacy plaintext behavior). A missing or null
+multiplex default or a null SNI entry is invalid.
+
+Unknown effective handler security modes, including the unsupported `chacha`
+mode, are rejected before listeners or dialers start. For multiplex, this
+includes the default and every SNI entry. Unknown handler/security fields,
+including misspellings of `sec` and `sec_mode`, duplicate security-sensitive
+keys, and explicit `null` security objects or `sec_mode` values are rejected as
+well. This is stricter than older
+versions that ignored unrecognized fields; existing configs using such fields
+must be corrected. JSON decoding errors are also rejected; trailing JSON
+content is not yet validated. The existing `example/config.json` contains an unused
+handler configured with `chacha`; it must be corrected or removed before the
+example can start. Do not silently replace intended encryption with `none`.
+
+The `default_sec: {"sec_mode": "none"}` in a multiplex handler intentionally
+permits plaintext when the default is selected. Rejecting unknown modes does
+not change that behavior or require TLS for trusted sources.
 
 abstract view of components:
 

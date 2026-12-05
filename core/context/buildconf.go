@@ -14,31 +14,23 @@ import (
 	"github.com/xtaci/smux"
 )
 
-func build_tls_utls_server(s core.SecConf) sec.Sec {
-
+func build_tls_utls_server(s core.SecConf) (sec.Sec, error) {
 	switch s.SecMode {
+	case "", "none":
+		return sec.None{}, nil
 	case "tls-server":
-		{
-			return sec.BuildTlsServer(
-				s.Key,
-				s.Cert,
-			)
-		}
+		return sec.BuildTlsServer(s.Key, s.Cert), nil
 	case "utls":
-		{
-			return sec.BuildUtls(
-				s.Pk,
-				s.Fallback,
-				s.ServerNames,
-			)
-		}
+		return sec.BuildUtls(s.Pk, s.Fallback, s.ServerNames), nil
 	default:
-		return sec.None{}
+		return nil, fmt.Errorf("unsupported multiplex security mode %q", s.SecMode)
 	}
-
 }
 
 func BuildFromConf(config core.Conf) {
+	if err := validateSecurityModes(config); err != nil {
+		log.Fatalf("invalid security configuration: %v", err)
+	}
 
 	routerMap := make(map[string]router.Router)
 	for t, r := range config.RouterMap {
@@ -82,32 +74,43 @@ func BuildFromConf(config core.Conf) {
 	for t, h := range config.HandlerMap {
 
 		var security sec.Sec
-		security = sec.None{}
 		switch h.SecObj.SecMode {
+		case "", "none":
+			security = sec.None{}
 		case "tls-client":
 			{
 				security = sec.BuildTlsClient(h.SecObj.AllowInsecure, h.SecObj.ServerName)
 			}
-		case "tls-server":
+		case "tls-server", "utls":
 			{
-				security = build_tls_utls_server(h.SecObj)
-			}
-		case "utls":
-			{
-				security = build_tls_utls_server(h.SecObj)
+				var err error
+				security, err = build_tls_utls_server(h.SecObj)
+				if err != nil {
+					log.Fatalf("handler %q: %v", t, err)
+				}
 			}
 		case "multiplex":
 			{
 				snimap := make(map[string]sec.Sec)
 				for sni, obj := range h.SecObj.SniMapp {
-					snimap[sni] = build_tls_utls_server(*obj)
+					selected, err := build_tls_utls_server(*obj)
+					if err != nil {
+						log.Fatalf("handler %q multiplex SNI %q: %v", t, sni, err)
+					}
+					snimap[sni] = selected
+				}
+				defaultSecurity, err := build_tls_utls_server(*h.SecObj.DefaultSec)
+				if err != nil {
+					log.Fatalf("handler %q multiplex default_sec: %v", t, err)
 				}
 
 				security = &sec.MultiplexServer{
-					Default: build_tls_utls_server(*h.SecObj.DefaultSec),
+					Default: defaultSecurity,
 					SniMap:  snimap,
 				}
 			}
+		default:
+			log.Fatalf("handler %q has unsupported security mode %q", t, h.SecObj.SecMode)
 		}
 
 		var filList []router.Filter
@@ -267,7 +270,9 @@ func GetConfig(path string) core.Conf {
 
 	config := core.Conf{}
 	jsonParser := json.NewDecoder(configFile)
-	jsonParser.Decode(&config)
+	if err := jsonParser.Decode(&config); err != nil {
+		log.Fatalf("config parse err: JSON decode: %v", err)
+	}
 	return config
 
 }
