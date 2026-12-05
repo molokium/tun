@@ -1,5 +1,6 @@
 """Build downloadable Linux artifacts for commits represented by a QA run."""
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -84,9 +85,12 @@ def build_commit(repo, temp_dir, output, sha, arch):
             archive = output / ('tun-linux-%s-%s.tar.gz' % (arch, sha))
             pending = output / (archive.name + '.partial')
             try:
-                with tarfile.open(pending, 'w:gz') as tar:
-                    tar.add(binary, arcname='tun')
-                    tar.add(info, arcname='BUILD_INFO.txt')
+                # Do not record the temporary filename in the gzip header.
+                with pending.open('wb') as raw:
+                    with gzip.GzipFile(filename='', mode='wb', fileobj=raw) as compressed:
+                        with tarfile.open(fileobj=compressed, mode='w') as tar:
+                            tar.add(binary, arcname='tun')
+                            tar.add(info, arcname='BUILD_INFO.txt')
                 os.replace(pending, archive)
             finally:
                 pending.unlink(missing_ok=True)

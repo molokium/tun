@@ -125,6 +125,19 @@ out.chmod(0o755)
                 self.assertIn(sha, info.read().decode())
         self.assertEqual(self.git('rev-parse', 'HEAD').strip(), self.shas[-1], 'source checkout changed')
 
+    def test_gzip_header_does_not_expose_temporary_filename(self):
+        result = self.run_builder()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        output = self.root / 'tun-artifacts' / 'amd64'
+        for sha in self.shas:
+            archive = output / ('tun-linux-amd64-' + sha + '.tar.gz')
+            header = archive.read_bytes()[:10]
+            self.assertEqual(header[:3], b'\x1f\x8b\x08', 'not a gzip stream')
+            self.assertEqual(header[3] & 0x08, 0,
+                             'gzip header must not embed the temporary .partial filename')
+            with tarfile.open(archive, 'r:gz') as tar:
+                self.assertEqual(set(tar.getnames()), {'tun', 'BUILD_INFO.txt'})
+
     def test_large_push_uses_complete_git_history(self):
         event = {'deleted': False, 'before': self.shas[0],
                  'commits': [{'id': self.shas[1]}] * 2048}
