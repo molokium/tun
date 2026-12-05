@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -53,30 +54,39 @@ func (conn WrapperConn) CloseWrite() error {
 	if cw, ok := conn.Conn.(interface{ CloseWrite() error }); ok {
 		return cw.CloseWrite()
 	}
-	return nil
+	return errors.ErrUnsupported
 }
 
 ///////
 
 func Copy(c1, c2 net.Conn) {
-
 	var wg sync.WaitGroup
+	var closeOnce sync.Once
+	closeBoth := func() {
+		closeOnce.Do(func() {
+			// Close both concurrently: a blocked transport close must not
+			// prevent the other direction from being interrupted.
+			var closing sync.WaitGroup
+			closing.Add(2)
+			go func() { defer closing.Done(); _ = c1.Close() }()
+			go func() { defer closing.Done(); _ = c2.Close() }()
+			closing.Wait()
+		})
+	}
+	copyDirection := func(dst, src net.Conn) {
+		defer wg.Done()
+		if _, err := io.Copy(dst, src); err != nil {
+			closeBoth()
+			return
+		}
+		if half, ok := dst.(interface{ CloseWrite() error }); !ok || half.CloseWrite() != nil {
+			// An unsupported or failed half-close cannot deliver EOF safely.
+			closeBoth()
+		}
+	}
 	wg.Add(2)
-
-	go func() {
-		defer c1.Close()
-		defer wg.Done()
-
-		io.Copy(c1, c2)
-	}()
-
-	go func() {
-		defer c2.Close()
-		defer wg.Done()
-
-		io.Copy(c2, c1)
-	}()
-
+	go copyDirection(c1, c2)
+	go copyDirection(c2, c1)
 	wg.Wait()
-
+	closeBoth()
 }
