@@ -16,6 +16,11 @@ type SmuxS2S struct {
 }
 
 func (ss *SmuxS2S) Route(c net.Conn) {
+	var transport *poolTransport
+	if ss.SmuxPool.ResetOnExhaustionPoolSize > 0 {
+		transport = &poolTransport{Conn: c}
+		c = transport
+	}
 	session, err := smux.Client(c, ss.SmuxConf)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
@@ -23,7 +28,7 @@ func (ss *SmuxS2S) Route(c net.Conn) {
 		return
 	}
 
-	ss.SmuxPool.Add(session)
+	ss.SmuxPool.addTracked(session, transport)
 
 }
 
