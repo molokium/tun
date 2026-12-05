@@ -827,6 +827,96 @@ class FsshDeploymentTests(unittest.TestCase):
         self.assertEqual(server_established_socket_count(self.server.pid, port), size,
                          'pool size changed after forwarding: ' + self.diagnostics())
 
+    def assert_dead_pool_recovery(self, size, trigger):
+        self.start_server()
+        stop_watch = threading.Event()
+        over_limit = []
+        peak = [0]
+
+        def watch_server():
+            while not stop_watch.wait(0.02):
+                try:
+                    status = pathlib.Path('/proc', str(self.server.pid), 'status').read_text()
+                    rss = next(int(line.split()[1]) for line in status.splitlines() if line.startswith('VmRSS:'))
+                except (FileNotFoundError, StopIteration, ProcessLookupError):
+                    return
+                peak[0] = max(peak[0], rss)
+                if rss > 150 * 1024:
+                    over_limit.append(rss)
+                    self.server.kill()
+                    return
+
+        watcher = threading.Thread(target=watch_server, daemon=True)
+        watcher.start()
+        def stop_watcher():
+            stop_watch.set()
+            watcher.join(timeout=2)
+        self.addCleanup(stop_watcher)
+        self.start_client(size, trusted_ca=True, allow_insecure=False)
+        port = int(self.pool.rsplit(':', 1)[1])
+
+        def wait_count(wanted):
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if self.server.poll() is not None:
+                    self.fail('server exited or watchdog stopped it; RSS KiB=%s: %s' % (over_limit, self.diagnostics()))
+                if server_established_socket_count(self.server.pid, port) == wanted:
+                    return
+                time.sleep(0.05)
+            self.fail('pool never reached %d sockets: %s' % (wanted, self.diagnostics()))
+
+        def roundtrip(payload):
+            with self.connect_from('127.0.0.1', self.ingress, timeout=2) as conn:
+                conn.sendall(payload)
+                received = bytearray()
+                while len(received) < len(payload):
+                    data = conn.recv(len(payload) - len(received))
+                    if not data:
+                        break
+                    received.extend(data)
+                self.assertEqual(bytes(received), payload, self.diagnostics())
+
+        wait_count(size)
+        roundtrip(b'before-disconnect')
+        self.client.terminate()
+        self.client.wait(timeout=3)
+        # This exit is intentional, so remove it from unexpected-exit cleanup.
+        index = self.processes.index(self.client)
+        self.processes.pop(index)
+        self.logs.pop(index).close()
+        wait_count(0)
+        if trigger:
+            with self.connect_from('127.0.0.1', self.ingress, timeout=2) as conn:
+                conn.sendall(b'request-while-pool-dead')
+                try:
+                    response = conn.recv(1)
+                except ConnectionResetError:
+                    response = b''  # TCP reset also reports a prompt rejection.
+                self.assertEqual(response, b'', 'dead pool request did not close promptly')
+        self.start_client(size, trusted_ca=True, allow_insecure=False)
+        wait_count(size)
+        roundtrip(b'after-reconnect')
+        self.assertFalse(over_limit, 'server exceeded RSS watchdog: %r' % over_limit)
+        print('pool=%d trigger=%s peak_server_rss_kib=%d' % (size, trigger, peak[0]), flush=True)
+
+    def test_dead_pool_recovery_1(self):
+        self.assert_dead_pool_recovery(1, True)
+
+    def test_dead_pool_recovery_2(self):
+        self.assert_dead_pool_recovery(2, True)
+
+    def test_dead_pool_recovery_32(self):
+        self.assert_dead_pool_recovery(32, True)
+
+    def test_dead_pool_control_1(self):
+        self.assert_dead_pool_recovery(1, False)
+
+    def test_dead_pool_control_2(self):
+        self.assert_dead_pool_recovery(2, False)
+
+    def test_dead_pool_control_32(self):
+        self.assert_dead_pool_recovery(32, False)
+
     def test_dialer_pool_size_1(self):
         self.assert_dialer_pool_size(1)
 
