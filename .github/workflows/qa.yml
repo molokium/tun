@@ -39,6 +39,8 @@ jobs:
           cache: false
       - run: go version && go mod download && go mod verify
       - run: go vet ./...
+      - name: Test build artifact packaging
+        run: python3 -m unittest -v qa.test_build_artifacts
       - name: Validate workflow syntax
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
@@ -148,8 +150,9 @@ jobs:
 
   build:
     name: Build linux/${{ matrix.arch }}
+    if: ${{ github.event_name != 'push' || !github.event.deleted }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -158,16 +161,26 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+          # A push can contain multiple commits; build each reported revision.
+          fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.27.4'
           cache: false
-      - name: Cross-compile
+      - name: Cross-compile commit artifacts
+        id: compile_artifacts
         env:
-          CGO_ENABLED: '0'
-          GOOS: linux
-          GOARCH: ${{ matrix.arch }}
-        run: go build -trimpath -o "$RUNNER_TEMP/tun" .
+          BUILD_ARCH: ${{ matrix.arch }}
+        run: python3 qa/build_artifacts.py --arch "$BUILD_ARCH"
+      - name: Upload downloadable artifacts
+        # Keep successful revisions downloadable even if another build failed.
+        if: ${{ !cancelled() && steps.compile_artifacts.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tun-linux-${{ matrix.arch }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tun-artifacts/${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 0
 
   fuzz:
     name: Parser fuzz smoke tests
