@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"tun/core"
-	"tun/core/sec"
 )
 
 // Run potentially fatal configuration operations in an isolated process. In
@@ -141,11 +140,9 @@ func TestQAConfigExampleServerIsValidJSON(t *testing.T) {
 func TestQAConfigUnknownMultiplexSecurityDoesNotDowngrade(t *testing.T) {
 	for _, mode := range []string{"tls-clinet", "chacha", "tls-client"} {
 		t.Run(mode, func(t *testing.T) {
-			selected := build_tls_utls_server(core.SecConf{SecMode: mode})
-			if selected == nil {
-				t.Errorf("unsupported multiplex security mode %q returned nil instead of a clean rejection", mode)
-			} else if _, ok := selected.(sec.None); ok {
-				t.Errorf("unsupported multiplex security mode %q silently selects plaintext", mode)
+			selected, err := build_tls_utls_server(core.SecConf{SecMode: mode})
+			if err == nil || selected != nil {
+				t.Errorf("unsupported multiplex security mode %q must return an error and no security wrapper, got %T, %v", mode, selected, err)
 			}
 		})
 	}
