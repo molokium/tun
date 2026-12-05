@@ -1,8 +1,11 @@
 package router
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"tun/core/utils"
 
@@ -50,8 +53,8 @@ func (ss *SmuxS2C) Route(c net.Conn) {
 
 	var buff [4096]byte
 	//buff := make([]byte, 4096)
-	n, err := c.Read(buff[:])
-	if err != nil {
+	n, readErr := c.Read(buff[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		return
 	}
 	readbuff := buff[:n]
@@ -70,5 +73,13 @@ func (ss *SmuxS2C) Route(c net.Conn) {
 
 	}
 
+	if errors.Is(readErr, io.EOF) {
+		if _, ok := c.(interface{ CloseWrite() error }); !ok {
+			// With no half-close capability, preserve the full-close fallback.
+			return
+		}
+		// Preserve EOF from the initial read, including the empty-request case.
+		c = utils.WrapperConn{Conn: c, Reader: bytes.NewReader(nil)}
+	}
 	utils.Copy(stream, c)
 }
